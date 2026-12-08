@@ -123,11 +123,23 @@ public class QuantityAllocationAspect {
             finally {cancelling.remove();}
         });
     }
+    @Autowired private ReservedOrderEdit reservedOrderEdit;
+
+    @Around("(execution(* com.garyzhangscm.cwms.outbound.controller.OrderController.addOrders(..)) || execution(* com.garyzhangscm.cwms.outbound.controller.OrderController.changeOrder(..))) && args(edit)")
+    public Object webOrderEdit(ProceedingJoinPoint point, com.garyzhangscm.cwms.outbound.model.Order edit) {
+        if (!quantities.enabled() || edit == null || edit.getWarehouseId() == null) return proceed(point);
+        Long id = reservedOrderEdit.existingOrder(edit);
+        if (id == null) return proceed(point);
+        return quantities.locked(edit.getWarehouseId(), () -> !quantities.enrolled(id) ? proceed(point) : reservedOrderEdit.save(id, edit,
+            () -> (com.garyzhangscm.cwms.outbound.model.Order)proceed(point), quantities));
+    }
+
     @Around("execution(* com.garyzhangscm.cwms.outbound.service.OrderService.save(..)) || execution(* com.garyzhangscm.cwms.outbound.service.OrderService.saveOrUpdate(..))")
     public Object orderSave(ProceedingJoinPoint point) throws Throwable {
         if(!quantities.enabled())return point.proceed();
         for(Object value:point.getArgs()) if(value instanceof com.garyzhangscm.cwms.outbound.model.Order) {
             com.garyzhangscm.cwms.outbound.model.Order order=(com.garyzhangscm.cwms.outbound.model.Order)value;
+            if(reservedOrderEdit != null && reservedOrderEdit.validatingAfterSave(order))return point.proceed();
             if(order.getId()!=null && quantities.enrolled(order.getId()))return quantities.locked(order.getWarehouseId(),()->{quantities.validateOrderSave(order);return proceed(point);});
         }
         return point.proceed();
